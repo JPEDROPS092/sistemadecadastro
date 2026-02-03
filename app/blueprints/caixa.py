@@ -1,7 +1,9 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 from flask_login import login_required
-from app.models import db, Produto, Movimento
+from app.models import db, Produto
 from app.services import CaixaService, ProdutoService, MovimentoService
+from decimal import Decimal
+from datetime import datetime
 
 caixa_bp = Blueprint('caixa', __name__, url_prefix='/caixa')
 
@@ -25,9 +27,8 @@ def index():
 @login_required
 def abrir():
     try:
-        # Conversão segura para float para evitar erros de string vazia
         valor_raw = request.form.get('saldo_inicial', '0').replace(',', '.')
-        saldo_inicial = float(valor_raw) if valor_raw else 0.0
+        saldo_inicial = Decimal(valor_raw) if valor_raw else Decimal('0.00')
         
         CaixaService.abrir_caixa(saldo_inicial=saldo_inicial)
         db.session.commit()
@@ -42,6 +43,7 @@ def abrir():
 @caixa_bp.route('/adicionar_item', methods=['POST'])
 @login_required
 def adicionar_item():
+    """Necessário para a dinâmica do PDV carregar produtos na lista."""
     produto_id = request.form.get('produto_id')
     try:
         quantidade = int(request.form.get('quantidade', 1))
@@ -50,13 +52,12 @@ def adicionar_item():
         if not produto:
             return "Produto não encontrado", 404
             
-        # FORÇAR ATUALIZAÇÃO DO ESTOQUE (Evita o erro de contagem errada)
         db.session.refresh(produto)
 
         if produto.qtd < quantidade:
             return f"Estoque insuficiente (Disponível: {produto.qtd})", 400
 
-        total_item = produto.valor_venda * quantidade
+        total_item = Decimal(str(produto.valor_venda)) * quantidade
         return render_template(
             'caixa/_item_venda.html',
             produto=produto,
@@ -83,35 +84,34 @@ def finalizar():
             flash('Abra o caixa antes de vender!', 'danger')
             return redirect(url_for('caixa.index'))
 
-        total_venda = 0
+        total_venda = Decimal('0.00')
+        
         for p_id, qtd_venda in zip(produto_ids, quantidades):
             produto = Produto.query.get(p_id)
             if not produto: continue
             
-            # ATUALIZAÇÃO CRÍTICA: Lê o estoque real do PostgreSQL agora
             db.session.refresh(produto)
             qtd_venda = int(qtd_venda)
 
             if produto.qtd < qtd_venda:
                 db.session.rollback()
-                flash(f'Estoque insuficiente para {produto.nome} (Disponível: {produto.qtd})', 'danger')
+                flash(f'Estoque insuficiente para {produto.nome}', 'danger')
                 return redirect(url_for('caixa.index'))
 
-            # Baixa no estoque real
             produto.qtd -= qtd_venda
-            total_venda += (produto.valor_venda * qtd_venda)
+            valor_produto = Decimal(str(produto.valor_venda))
+            total_venda += (valor_produto * qtd_venda)
             
-            # Registra no histórico de movimentação
             MovimentoService.registrar_saida(produto.id, qtd_venda, f"Venda PDV - Caixa #{caixa.id}")
 
-        # Registra no financeiro do caixa
         CaixaService.registrar_venda(caixa.id, total_venda, forma_pagamento)
         
         db.session.commit()
-        flash(f'Venda de R$ {total_venda:.2f} finalizada com sucesso!', 'success')
+        flash(f'Venda de R$ {total_venda:.2f} finalizada!', 'success')
         
     except Exception as e:
         db.session.rollback()
+        print(f"ERRO NO CHECKOUT: {e}") 
         flash(f'Erro técnico ao finalizar: {str(e)}', 'danger')
     
     return redirect(url_for('caixa.index'))
@@ -126,10 +126,11 @@ def fechar():
             return redirect(url_for('caixa.index'))
 
         observacao = request.form.get('observacao', '')
-        CaixaService.fechar_caixa(caixa.id, observacao)
+        resultado = CaixaService.fechar_caixa(caixa.id, observacao)
         db.session.commit()
         
-        flash('Caixa encerrado com sucesso!', 'success')
+        resumo = resultado['resumo']
+        flash(f'Caixa encerrado! Total Vendas: R$ {resumo["faturamento_bruto"]:.2f}', 'success')
         return redirect(url_for('caixa.historico'))
     except Exception as e:
         db.session.rollback()
@@ -139,6 +140,5 @@ def fechar():
 @caixa_bp.route('/historico')
 @login_required
 def historico():
-    # Agora puxa os dados do Movimento conforme corrigido anteriormente
     historico_caixa = CaixaService.listar_historico_fechamentos() 
     return render_template('caixa/historico.html', historico=historico_caixa)

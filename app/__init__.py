@@ -8,18 +8,15 @@ from config import config
 def create_app():
     app = Flask(__name__)
 
-    # Configuração baseada no ambiente
+    # 1. Configuração
     config_name = os.environ.get('FLASK_ENV', 'development')
-    if config_name not in config:
-        config_name = 'default'
-    
-    app.config.from_object(config[config_name])
+    app.config.from_object(config.get(config_name, config['default']))
 
-    # Inicializar extensões
+    # 2. Inicializar extensões
     db.init_app(app)
-    migrate = Migrate(app, db)
+    Migrate(app, db) 
 
-    # Configurar Flask-Login
+    # 3. Configurar Flask-Login
     login_manager = LoginManager()
     login_manager.init_app(app)
     login_manager.login_view = 'auth.login'
@@ -30,9 +27,13 @@ def create_app():
     def load_user(user_id):
         return Usuario.query.get(int(user_id))
 
-    # Registrar blueprints
-    from app.blueprints import main_bp, produtos_bp, movimentos_bp, caixa_bp, relatorios_bp
+   
     from app.blueprints.auth import auth_bp
+    from app.blueprints.main import main_bp
+    from app.blueprints.produtos import produtos_bp
+    from app.blueprints.movimentos import movimentos_bp
+    from app.blueprints.caixa import caixa_bp
+    from app.blueprints.relatorios import relatorios_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
@@ -41,11 +42,9 @@ def create_app():
     app.register_blueprint(caixa_bp)
     app.register_blueprint(relatorios_bp)
 
-    # Criar tabelas e usuários padrão
+   
     with app.app_context():
-        db.create_all()
-
-        # Criar usuários padrão se não existirem
+        
         from app.services.auth_service import AuthService
         AuthService.criar_usuarios_padrao()
 

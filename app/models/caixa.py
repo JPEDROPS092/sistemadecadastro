@@ -1,3 +1,4 @@
+from decimal import Decimal
 from datetime import datetime
 from . import db
 
@@ -7,8 +8,8 @@ class Caixa(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     data_abertura = db.Column(db.DateTime, default=datetime.utcnow)
     data_fechamento = db.Column(db.DateTime)
-    saldo_inicial = db.Column(db.Float, default=0.0)
-    saldo_final = db.Column(db.Float, default=0.0)
+    saldo_inicial = db.Column(db.Numeric(10, 2), default=Decimal('0.00'))
+    saldo_final = db.Column(db.Numeric(10, 2), default=Decimal('0.00'))
     status = db.Column(db.String(20), default='aberto')
     observacao = db.Column(db.String(200))
     observacao_abertura = db.Column(db.String(200))
@@ -34,6 +35,12 @@ class Caixa(db.Model):
         if self.status == 'fechado':
             return self.saldo_final
         return self.saldo_calculado
+    
+    @property
+    def ticket_medio(self):
+        vendas = [m for m in self.movimentos if m.tipo == 'saida']
+        total = sum(m.quantidade * m.valor_unitario for m in vendas)
+        return total / len(vendas) if len(vendas) > 0 else 0.0
     
     @saldo_atual.setter
     def saldo_atual(self, value):
@@ -61,6 +68,6 @@ class MovimentoCaixa(db.Model):
     tipo = db.Column(db.String(10), nullable=False)
     categoria = db.Column(db.String(50), nullable=False)
     descricao = db.Column(db.String(200), nullable=False)
-    valor = db.Column(db.Float, nullable=False)
+    valor = db.Column(db.Numeric(10, 2), nullable=False, default=Decimal('0.00'))
     data = db.Column(db.DateTime, default=datetime.utcnow)
     forma_pagamento = db.Column(db.String(50))
