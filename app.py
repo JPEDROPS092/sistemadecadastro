@@ -2,6 +2,10 @@ import os
 from flask import Flask, render_template, request, redirect, url_for
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime, timedelta
+from flask import session
+
+app = Flask __name__)
+app.secret_key = 'Ryanlima012347' #chave secreta para sessões
 
 # --- Configuração ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +20,7 @@ db = SQLAlchemy(app)
 class Produto(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nome = db.Column(db.String(100), nullable=False)
+    categoria = db.Column(db.String(50), default="Geral")
     qtd = db.Column(db.Integer, default=0)
     valor_compra = db.Column(db.Float, nullable=False)
     valor_venda = db.Column(db.Float, nullable=False)
@@ -29,19 +34,63 @@ class Movimento(db.Model):
     data = db.Column(db.DateTime, default=datetime.utcnow)
     produto = db.relationship('Produto', backref=db.backref('movimentos', lazy=True))
 
-# Criar tabelas
+
 with app.app_context():
     db.create_all()
 
-# --- Rotas principais ---
+
 @app.route("/")
 def index():
     produtos = Produto.query.all()
-    return render_template("index.html", produtos=produtos)
+    
+
+    if 'saldo_inicial' not in session:
+        return render_template("index.html", produtos=produtos, caixa=None)
+
+    
+    todos_movimentos = Movimento.query.all()
+    
+    vendas_mov = [m for m in todos_movimentos if m.tipo == 'saida']
+    entradas_mov = [m for m in todos_movimentos if m.tipo == 'entrada']
+    
+    total_entradas = sum(m.quantidade * m.valor_unitario for m in vendas_mov)
+    total_saidas = sum(m.quantidade * m.valor_unitario for m in entradas_mov)
+    
+
+    stats = db.session.query(
+        Produto.categoria,
+        db.func.sum(Movimento.quantidade * Movimento.valor_unitario)
+    ).join(Movimento, Produto.id == Movimento.produto_id)\
+     .filter(Movimento.tipo == 'saida')\
+     .group_by(Produto.categoria).all()
+    
+    labels = [s[0] for s in stats] if stats else ["Sem Vendas"]
+    valores = [float(s[1]) for s in stats] if stats else [0]
+
+    
+    quantidade_vendas = len(vendas_mov)
+    ticket_medio = total_entradas / quantidade_vendas if quantidade_vendas > 0 else 0.0
+    
+    saldo_inicial = float(session.get('saldo_inicial', 0.0))
+    
+    caixa = {
+        'saldo_inicial': saldo_inicial,
+        'total_entradas': total_entradas,
+        'total_saidas': total_saidas,
+        'saldo_calculado': saldo_inicial + total_entradas - total_saidas,
+        'ticket_medio': ticket_medio
+    }
+
+    return render_template("index.html", 
+                           produtos=produtos, 
+                           caixa=caixa, 
+                           labels=labels, 
+                           valores=valores)
 
 @app.route("/cadastrar", methods=["POST"])
 def cadastrar():
     nome = request.form.get("nome")
+    categoria = request.form.get("categoria", "Geral")
     qtd = int(request.form.get("quantidade"))
     valor_compra = float(request.form.get("valor_compra"))
     valor_venda = float(request.form.get("valor_venda"))
@@ -131,6 +180,17 @@ def relatorio():
         relatorio_diario=relatorio_diario,
         relatorio_semanal=relatorio_semanal
     )
+
+@app.route("/abrir_caixa", methods=["POST"])
+def abrir_caixa():
+    saldo = request.form.get("saldo_inicial", 0.0)
+    session['saldo_inicial'] = saldo
+    return redirect(url_for("index"))
+
+@app.route("/fechar_caixa", methods=["POST"])
+def fechar_caixa():
+    session.pop('saldo_inicial', None)  
+    return redirect(url_for("index"))
 
 # --- Executar app ---
 if __name__ == "__main__":

@@ -36,6 +36,12 @@ class Caixa(db.Model):
             return self.saldo_final
         return self.saldo_calculado
     
+    @property
+    def ticket_medio(self):
+        vendas = [m for m in self.movimentos if m.tipo == 'saida']
+        total = sum(m.quantidade * m.valor_unitario for m in vendas)
+        return total / len(vendas) if len(vendas) > 0 else 0.0
+    
     @saldo_atual.setter
     def saldo_atual(self, value):
         if self.status != 'fechado':
